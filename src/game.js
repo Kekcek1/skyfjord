@@ -1,6 +1,7 @@
 import * as T from '../vendor/three.module.min.js';
 import {dragon} from './model.js';
 import {world} from './world.js';
+import {storm,thunder} from './storm.js';
 
 const $=id=>document.getElementById(id);
 const canvas=$('view'), gl=canvas.getContext('webgl2',{antialias:true,alpha:false});
@@ -9,9 +10,11 @@ if(!gl){
   throw new Error('WebGL 2 unavailable');
 }
 const renderer=new T.WebGLRenderer({canvas,context:gl});
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(55,1,.2,2600);
 const player=new T.Group();scene.add(player);
-const animateDragon=dragon(player), islands=world(scene);
+const animateDragon=dragon(player), islands=world(scene),animateStorm=storm(scene);
+camera.layers.enable(1);
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const pos=player.position, clamp=T.MathUtils.clamp, damp=T.MathUtils.damp;
 const route=[[0,60,139],[0,60,43],[61,94,-63],[215,108,-126],[309,105,2],[231,83,193],[46,54,280],[-104,44,202],[-209,86,63],[-125,110,-45],[-55,104,-22],[4,58,128]];
@@ -31,22 +34,26 @@ for(let i=0;i<16;i++){
 const keys=new Set(), stick=new T.Vector2();
 let state='title',pitch=0,bank=0,heading=0,speed=23,boost=false,stickId=null;
 let time=0,elapsed=0,index=0,noticeEnd=0,scale=1,follow=0,range=0;
-let audio,wind,enabled=false;
+let charge=0,dash=-1,cooldown=0;
+let look=0,orbitId=null,previousX=0;
+let audio,wind,master,rumble,enabled=false;
 function volume(){
-  if(wind)wind.gain.setTargetAtTime(enabled&&state==='playing'?.11+speed*.004:0,audio.currentTime,.1);
+  if(wind&&enabled)wind.gain.setTargetAtTime(.08+speed*.0028,audio.currentTime,.1);
 }
 $('sound').onclick=()=>{
   if(!audio){
     audio=new AudioContext();
     const buffer=audio.createBuffer(1,audio.sampleRate*3,audio.sampleRate), data=buffer.getChannelData(0);
+    rumble=buffer;master=audio.createGain();master.connect(audio.destination);
     for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
     const noise=audio.createBufferSource(),filter=audio.createBiquadFilter();
     filter.frequency.value=470;noise.buffer=buffer;noise.loop=true;
     wind=audio.createGain();wind.gain.value=0;
-    noise.connect(filter).connect(wind).connect(audio.destination); noise.start();
+    noise.connect(filter).connect(wind).connect(master); noise.start();
   }
   enabled=!enabled;
-  if(enabled)audio.resume();else audio.suspend();
+  master.gain.value=enabled&&state==='playing'?1:0;
+  if(enabled)audio.resume();
   $('sound').setAttribute('aria-pressed',enabled);
   $('sound').setAttribute('aria-label',enabled?'Выключить звук':'Включить звук');volume();
 };
@@ -55,12 +62,13 @@ function chime(){
   for(const [delay,hz] of [[0,660],[.11,990]]){
     const tone=audio.createOscillator(),gain=audio.createGain(),t=audio.currentTime+delay;
     tone.frequency.value=hz;gain.gain.setValueAtTime(.075,t);gain.gain.exponentialRampToValueAtTime(.001,t+.58);
-    tone.connect(gain).connect(audio.destination);tone.start(t);tone.stop(t+.59);
+    tone.connect(gain).connect(master);tone.start(t);tone.stop(t+.59);
   }
 }
 function setState(next){
   state=next;document.body.dataset.state=state;
-  keys.clear();release();boost=false;volume();
+  if(master)master.gain.value=enabled&&next==='playing'?1:0;
+  keys.clear();release();boost=false;volume();orbitId=null;
   $('label').textContent=next==='paused'?'Продолжить':'Начать полёт';
   ring.visible=state!=='title'&&index<targets.length;
   $('course').hidden=index===targets.length;
@@ -68,6 +76,7 @@ function setState(next){
 function notice(text,seconds){$('message').textContent=text;noticeEnd=elapsed+seconds;}
 function reset(){
   pos.set(0,60,222);bank=pitch=heading=elapsed=index=follow=0;speed=23;
+  charge=cooldown=look=0;dash=-1;
   setState('title');notice('',0);
 }
 function start(){setState('playing');}
@@ -104,6 +113,15 @@ pad.onpointermove=steer;
 pad.onlostpointercapture=e=>{if(stickId===e.pointerId)release()};
 $('boost').onpointerdown=e=>{e.currentTarget.setPointerCapture(e.pointerId);boost=true;};
 $('boost').onlostpointercapture=()=>boost=false;
+canvas.onpointerdown=e=>{
+  if(e.button!==0||orbitId!==null||state==='paused')return;
+  orbitId=e.pointerId;previousX=e.clientX;canvas.setPointerCapture(orbitId);
+};
+canvas.onpointermove=e=>{
+  if(e.pointerId!==orbitId)return;
+  look+=(e.clientX-previousX)*Math.PI*2/innerWidth;previousX=e.clientX;
+};
+canvas.onlostpointercapture=()=>orbitId=null;
 
 function resize(){
   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
@@ -118,7 +136,19 @@ function update(dt){
   const turn=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft')+stick.x;
   const lift=held('KeyW','ArrowUp')-held('KeyS','ArrowDown')+stick.y;
   bank=damp(bank,clamp(turn,-1,1),6,dt);pitch=damp(pitch,clamp(lift,-1,1)*.79,5,dt);
-  speed=damp(speed,boost||held('ShiftLeft','ShiftRight')?51:23,2.5,dt);
+  const accelerating=boost||held('ShiftLeft','ShiftRight');
+  cooldown=Math.max(0,cooldown-dt);
+  if(dash>=0){
+    dash+=dt;
+    if(dash>=1.65){dash=-1;cooldown=4;}
+  }else if(accelerating&&cooldown===0){
+    charge+=speed*dt/65;
+    if(charge>=1){
+      charge=0;dash=0;
+      if(enabled)thunder(audio,rumble,master);
+    }
+  }else charge=0;
+  speed=damp(speed,dash>=0?118:accelerating?51:23,dash>=0?10:3,dt);
   heading+=bank*dt*1.44;
   const step=speed*dt*Math.cos(pitch);
   pos.x+=Math.sin(heading)*step;pos.z-=Math.cos(heading)*step;
@@ -142,17 +172,24 @@ function update(dt){
   follow=damp(follow,1,2.2,dt);
 }
 function render(){
-  const title=state==='title',fast=(speed-23)/28;
+  const title=state==='title',fast=clamp((speed-23)/28,0,1),surge=clamp((speed-51)/67,0,1);
+  const energy=dash>=0?1:charge;
   player.rotation.y=-heading;
-  animateDragon(time,bank,pitch,fast,title);
+  animateDragon(time,bank,pitch,fast,title,energy,dash>=0);
+  animateStorm(camera,energy,dash,time,bank,reduced.matches);
+  const fov=55+(reduced.matches?0:fast*3+surge*16);
+  if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
   const distance=(16.9+follow*1.8+fast*1.5)*Math.max(1,1.31/camera.aspect);
   const elevation=.3+.04*follow-pitch*.6;
-  const back=distance*Math.cos(elevation);
-  camera.position.set(pos.x-Math.sin(heading)*back,pos.y+distance*Math.sin(elevation),pos.z+Math.cos(heading)*back);
+  const back=distance*Math.cos(elevation),azimuth=heading+look;
+  camera.position.set(pos.x-Math.sin(azimuth)*back,pos.y+distance*Math.sin(elevation),pos.z+Math.cos(azimuth)*back);
   camera.position.y=Math.max(camera.position.y,islands.floor(camera.position.x,camera.position.z)-1);
   const tilt=Math.atan2(camera.position.y-pos.y,back);
-  camera.rotation.set(-tilt+.06+follow*.072,-heading,reduced.matches?0:-bank*.085,'YXZ');
+  camera.rotation.set(-tilt+.06+follow*.072,-azimuth,reduced.matches?0:-bank*.085,'YXZ');
   if(!title){
+    $('storm').hidden=!energy&&!cooldown;
+    $('stormLabel').textContent=dash>=0?'Громовой рывок':cooldown>0?`Перезарядка · ${Math.ceil(cooldown)} с`:'Заряд молнии';
+    $('bar').style.transform=`scaleX(${cooldown>0?1-cooldown/4:energy})`;
     $('velocity').textContent=Math.round(speed*3.6);$('altitude').textContent=Math.round(pos.y);
     if(ring.visible){
       ring.position.copy(targets[index]);ring.lookAt(pos);
@@ -160,17 +197,18 @@ function render(){
       const dx=ring.position.x-pos.x,dz=ring.position.z-pos.z,dy=ring.position.y-pos.y;
       range=pos.distanceTo(ring.position);
       $('distance').textContent=`${Math.round(range)} м${Math.abs(dy)>7?(dy>0?' ↑':' ↓'):''}`;
-      $('bearing').style.transform=`rotate(${Math.atan2(dx,-dz)-heading-Math.PI/2}rad)`;
+      $('bearing').style.transform=`rotate(${Math.atan2(dx,-dz)-azimuth-Math.PI/2}rad)`;
       $('score').textContent=`${index} / ${targets.length}`;
     }
     volume();
   }
-  islands.animate(time,camera);renderer.render(scene,camera);
+  islands.animate(time,camera,renderer);renderer.render(scene,camera);
 }
 let last=performance.now();
 function frame(now){
   const dt=clamp((now-last)/1000,0,.05);last=now;
   if(state!=='paused'){
+    if(orbitId===null&&state==='playing')look=damp(Math.atan2(Math.sin(look),Math.cos(look)),0,7,dt);
     if(state==='playing')for(let i=0;i<scale;i++)update(dt);
     if(!reduced.matches||state==='playing')time+=dt;
     render();
@@ -178,4 +216,4 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 reset();render();$('start').disabled=false;requestAnimationFrame(frame);
-window.__game={get state(){return state},get score(){return index},get elapsed(){return elapsed},get position(){return pos.toArray()},start,reset,setTimeScale(v){scale=clamp(Math.round(v)||1,1,20)}};
+window.__game={get state(){return state},get score(){return index},get elapsed(){return elapsed},get position(){return pos.toArray()},get invisible(){return !player.children[0].visible},start,reset,setTimeScale(v){scale=clamp(Math.round(v)||1,1,20)}};

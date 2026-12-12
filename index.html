@@ -24,15 +24,16 @@
   <div id="meters"><span id="velocity"></span> км/ч <i></i> <span id="altitude"></span> м</div>
   <div id="course"><b id="bearing">➤</b> <span id="distance"></span> <i></i> <span id="score"></span></div>
   <div id="message" role="status"></div>
+  <div id="storm" hidden><span id="stormLabel"></span><div id="bar"></div></div>
   <section id="menu">
     <h2>Пауза</h2>
     <button id="start" disabled><span id="label">Загрузка</span></button>
     <button id="again">Начать заново</button>
-    <div class="desktop help"><span><kbd>W</kbd><kbd>S</kbd> Высота</span><span><kbd>A</kbd><kbd>D</kbd> Поворот</span><span><kbd>Shift</kbd> Ускорение</span></div>
-    <div class="touch help">Джойстик слева · Ускорение справа</div>
+    <div class="desktop help"><span><kbd>W</kbd><kbd>S</kbd> Высота</span><span><kbd>A</kbd><kbd>D</kbd> Поворот</span><span><kbd>Shift</kbd> Зажми для рывка</span></div>
+    <div class="touch help">Джойстик слева · Зажми ⚡ для рывка</div>
   </section>
   <div class="touch" id="pad"><div id="thumb"></div></div>
-  <button class="touch" id="boost" aria-label="Ускорение"><svg viewBox="0 0 24 24"><path d="m5 12 7-6 7 6m-14 6 7-6 7 6"/></svg></button>
+  <button class="touch" id="boost" aria-label="Ускорение и громовой рывок"><svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7Z"/></svg></button>
   <script type="module" src="src/game.js"></script>
 </body>
 </html>
